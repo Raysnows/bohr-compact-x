@@ -4,6 +4,7 @@
 
 ## 最后更新
 
+- **2026-12-25（README 截图更新，不升版本）**：把 README 首屏 `assets/screenshots/panel.png` 换成 SciX v1.7.5 浅色面板截图（773×925，含上下文窗口 1.00M「手动」）。只换图，代码、配置、版本号 1.7.5、CHANGELOG 均未改，不新增 tag/Release。
 - **2026-12-25（修复：空闲维护把会话 poison、切到 256K 后仍无法发送）**：根因是 SciX brain 要求 `compaction/start` 等会话事件必须在活动 turn（有 run owner）内写入；256K 下 `officialAbove` 缩放为 67.5k，会话约 69.4k 时 idle 维护 `finishTurn` → `handoverPending` → `tryRunHandover` → `runBigCut` 在 turn 已 end 后 append `compaction/start`，被 brain 判 `session event without valid ownership` 并 poison，之后所有 POST /chat 返回 409 `session is poisoned`。同时 `turn-stopping` 里 agent 仍是 running，经 `agent.runMaintenance` 会被拒（already has active work）。**修法**：`shell.bohrium.js` 设 `SPINE_BOHR=1`；`src/engine/index.js` 的 `finishTurn` 支持 `activeTurn`（跳过 maintenanceAbort 预检、180s signal、直接跑 `runCutPass` 不走 `runMaintenance`），无 open turn 时记 `maintenance-skip/no-open-turn`；`runTurnStoppingMaintenance` 传 `activeTurn+signal`；`tryRunHandover` / `runBigCut` / `commitSelectedSpan` 都加无 open turn 保护。测试 `test/unit/adversarial.test.mjs` 新增第 7 节（4 个场景），`node test/run-all.mjs` → **TOTAL_ASSERTIONS=2174 BAD=0**。已装入 digest `dfd1d1d0d223dae207af78ab1fdb3ee2e501674550b8d608cff8221403e1155f` 并重启 SciX；真机在旧会话发送「验证8」收到回复「收到重启3」，`brain.db` seq 10424 `request/context.contextWindow=256000`；turn 结束后决策日志出现 `maintenance-skip / no-open-turn`，`scix.log` 05:57 重启后无新的 poison/chat failed。
 - **2026-12-25（切换窗口实测 + 刀线比例修复）**：真机确认不重启切窗口时宿主请求实际使用新窗口：`brain.db` 的 `request/context` 事件 seq 10383 = 256000、seq 10394 = 1000000（对应 `POST /chat` 成功，回复「收到256新版」「收到1M新版」）。发现旧版整套保存把 1M 刀线写死在 `spine-settings.json`，切到 256K 后刀线仍显示 48k/120k/270k/650k（不缩放）；修 `src/config/settings.js::writeOverrides`：切换 `contextWindow` 时，文件里恰好等于旧窗口默认值的刀线键会被删除，交给 `readSettings` 按新窗口重新计算（偏离旧窗口默认值的显式值保留；旧窗口 0 按 1M 基线比对）。真机 256K 显示小刀 12.0k / 中刀 31.0k / 大刀 69.0k / 停切 166k，`spine-decisions.jsonl` 记录 `deepCutAbove:31000`；切回 1M 后显示 48k/120k/270k/650k。测试 2158 断言 BAD=0；已装入新 digest `941375593901ad8ab65cddae9e0497e21705ca78201feda7a2db3735378a4d8e`，测试后窗口还原为 1M。
 - **2026-12-25（修复已验证）**：下列修复已装入 SciX 并重启，真机「切窗口后发送」「重启后发送」均通过；`spine-settings.json` 已还原为 1000000。
@@ -13,7 +14,7 @@
 
 ## 一分钟状态
 
-- 版本：`1.7.5`（与上游 `dsh-live-compact-x` 1.7.5 对齐；本仓库独立、未发 npm）。
+- 版本：`1.7.5`（与上游 `dsh-live-compact-x` 1.7.5 对齐；本仓库独立、未发 npm）。 README 首屏截图已换成 v1.7.5 浅色 SciX 面板（2026-12-25，不升版本）。
 - 入口：`shell.bohrium.js`；bundle patch：`cordis.bohrium.patch.yml`（只 insert 一行 `compaction-spine-x`，name 为 `bohr-compact-x`，不动 SciX 核心 `cordis.yml` / 内置预设）。
 - 配置：`package.json` 的 `dsh.bundle.patch` 指向 `./cordis.bohrium.patch.yml`，`main` / `exports['.']` 指向 `shell.bohrium.js`。
 - 测试：改名后运行 `node test/run-all.mjs`，结果见下方「验证」。
