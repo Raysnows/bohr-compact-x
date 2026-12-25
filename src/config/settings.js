@@ -3,7 +3,7 @@ import { rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { knifeLinesForWindow, normalizeKnifeLines } from "./knife-lines.js";
-import { migrateValues } from "./migrate.js";
+import { CURRENT_BASELINE, migrateValues } from "./migrate.js";
 
 export const DEFAULTS = Object.freeze({
   contextWindow: 0, // >0：用户指定的模型上下文窗口；未显式改过的刀线按它的比例计算；0 = 跟随宿主
@@ -286,6 +286,24 @@ export async function writeOverrides(patch = {}) {
   if (!file) throw new Error("spine: no settings file path");
   const next = { ...readOverrides() };
   const changed = [];
+  const patchKeys = patch && typeof patch === "object" ? patch : {};
+  // 切换上下文窗口时，跟着窗口走的刀线默认值必须一起换：
+  // 旧版「保存」会把整套生效值（= 当时窗口的默认值）写进文件，若把它当作用户显式值，
+  // 切到 256K 后刀线还停在 1M 的绝对值（大刀线 270k 甚至高过 256k 窗口）。
+  // 这里把恰好等于「旧窗口默认值」的刀线从文件里删掉，由 readSettings 按新窗口
+  // 重新算默认值；偏离旧窗口默认值的显式值不动。旧窗口为 0 时按 1M 推荐档基线比对。
+  if (Object.prototype.hasOwnProperty.call(patchKeys, "contextWindow")) {
+    const oldWindow = Math.max(0, finite(next.contextWindow) ?? 0);
+    const derived = knifeLinesForWindow(oldWindow > 0 ? oldWindow : 1000000);
+    for (const [key, expected] of Object.entries(derived)) {
+      if (Object.prototype.hasOwnProperty.call(patchKeys, key)) continue;
+      if (!Object.prototype.hasOwnProperty.call(next, key)) continue;
+      const value = finite(next[key]);
+      if (value === undefined || Math.abs(value - expected) > 1e-9) continue;
+      delete next[key];
+      changed.push(key);
+    }
+  }
   for (const [key, raw] of Object.entries(patch || {})) {
     if (!WRITE_KEYS.has(key)) throw new Error(`spine: unknown setting "${key}"`);
     if (raw === null || raw === undefined) {

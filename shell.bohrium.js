@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { docsFor } from "./src/config/docs.js";
 import { shadowDirectory, sessionDir } from "./src/engine/shadow.js";
 import { defaultV2, v2Enabled } from "./src/recall/store-switch.js";
-import { installHostContextWindow, syncSessionContextWindow } from "./src/engine/host-context.js";
+import { installHostContextWindow } from "./src/engine/host-context.js";
 import { createBrainScopeReader, createBrainTimelineReader } from "./src/engine/brain-timeline.js";
 
 // SciX persists sessions in brain.db; there is no zstd session log under
@@ -173,42 +173,12 @@ function contextWindowSetting(config = latestConfig) {
   }
 }
 
-function reconcileSessionContext(ctx, sid, { resolveHost = false } = {}) {
-  return syncSessionContextWindow(ctx, sid, contextWindowSetting(latestConfig), { resolveHost })
-    .catch((error) => {
-      ctx?.logger?.debug?.("spine: context window sync skipped: " + reasonText(error));
-      return false;
-    });
-}
-
-function reconcileLiveSessions(ctx, options = {}) {
-  let sessions;
-  try { sessions = ctx?.get?.("sessions") ?? ctx?.sessions; } catch { sessions = undefined; }
-  let live = [];
-  try { live = sessions?.list?.() || []; } catch {}
-  for (const session of live) {
-    const sid = typeof session?.id === "string" ? session.id : "";
-    if (sid) reconcileSessionContext(ctx, sid, options);
-  }
-}
-
 function installNativeContextWindow(ctx) {
   const handle = installHostContextWindow(ctx, {
     getWindow: () => contextWindowSetting(latestConfig),
   });
   if (!handle.installed) {
     ctx?.logger?.debug?.("spine: host context window override unavailable");
-    return;
-  }
-  reconcileLiveSessions(ctx);
-  try {
-    ctx.on?.("session/created", (session) => {
-      const sid = typeof session?.id === "string" ? session.id : "";
-      if (!sid) return;
-      setImmediate(() => { reconcileSessionContext(ctx, sid); });
-    });
-  } catch (error) {
-    ctx?.logger?.debug?.("spine: context window session hook skipped: " + reasonText(error));
   }
 }
 
@@ -267,10 +237,6 @@ function installPanelBridge(ctx) {
       timelineReader: brainTimelineReader(ctx),
       summaryReader: brainScopeReader(ctx).summaryReader,
       cwdReader: brainScopeReader(ctx).cwdReader,
-      onContextWindowSaved: async ({ sid }) => {
-        if (sid) await reconcileSessionContext(ctx, sid, { resolveHost: true });
-        reconcileLiveSessions(ctx, { resolveHost: true });
-      },
     });
   } catch (error) {
     ctx?.logger?.debug?.("spine: settings bridge skipped: " + String(error?.message ?? error));

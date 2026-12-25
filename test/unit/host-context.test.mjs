@@ -1,13 +1,12 @@
-/** 宿主原生上下文窗口覆盖（底部上下文环 / 压缩策略 / 立即刷新）。 */
+/** 宿主原生上下文窗口覆盖（改窗口只影响下一次请求；绝不在空闲会话主动写 request/context）。 */
 let pass = 0, fail = 0;
 const ok = (c, n, x = "") => { if (c) { pass++; console.log("  ok " + n); } else { fail++; console.log("  FAIL " + n + " " + x); } };
 
 const {
   installHostContextWindow,
-  appendContextWindowEvent,
-  syncSessionContextWindow,
   resolveHostContextWindow,
 } = await import("../../src/engine/host-context.js");
+const HOST_CONTEXT_MODULE = await import("../../src/engine/host-context.js");
 
 function fakeCtx(llm, sessions) {
   const cleanups = [];
@@ -74,59 +73,45 @@ console.log("1. normalizeModelInfo 覆盖 contextWindow");
   ok(!Object.prototype.hasOwnProperty.call(llm, "normalizeModelInfo"), "恢复为原型方法（不留下自有属性）");
 }
 
-console.log("2. 追加 request/context 事件立即刷新投影");
+console.log("2. 窗口切换不再主动写 request/context（无 run 写入会让 SciX 会话 poison）");
 {
-  let current = { provider: "p", model: "m", contextWindow: 128000, systemPromptUpdate: "in-history" };
-  const appended = [];
-  const session = {
-    append(type, data) { appended.push({ type, data }); current = { ...data }; },
-    requestContext() { return current; },
+  ok(typeof HOST_CONTEXT_MODULE.appendContextWindowEvent === "undefined"
+    && typeof HOST_CONTEXT_MODULE.syncSessionContextWindow === "undefined",
+    "不再导出即时写 request/context 的函数");
+  const { readFileSync } = await import("node:fs");
+  const shell = readFileSync(new URL("../../shell.bohrium.js", import.meta.url), "utf8");
+  ok(!shell.includes("syncSessionContextWindow") && !shell.includes("onContextWindowSaved"),
+    "玻尔入口不在保存窗口 / 创建会话时同步写事件");
+  ok(!shell.includes('append("request/context"') && !shell.includes("append('request/context'"),
+    "玻尔入口没有手写 request/context 事件");
+
+  let sessionCreatedHooks = 0;
+  const llm = {
+    normalizeModelInfo(reg, model, raw) {
+      return { provider: reg.provider, id: model, name: raw.name };
+    },
   };
-  const sessions = { flush(sessionRef) { flushed.push(sessionRef); return Promise.resolve(); } };
-  const flushed = [];
-  ok(appendContextWindowEvent(session, 512000, sessions) === true, "窗口不同会追加事件");
-  ok(appended.length === 1 && appended[0].type === "request/context", "事件类型是 request/context");
-  ok(appended[0].data.contextWindow === 512000, "事件携带新窗口");
-  ok(appended[0].data.provider === "p" && appended[0].data.model === "m"
-    && appended[0].data.systemPromptUpdate === "in-history", "provider/model/systemPromptUpdate 原样保留");
-  ok(appendContextWindowEvent(session, 512000, sessions) === false && appended.length === 1, "窗口相同不重复写事件");
-  ok(flushed.length === 1 && flushed[0] === session, "写入后触发宿主 flush");
-  ok(appendContextWindowEvent(session, 0, sessions) === true, "跟随宿主时写一个不带 contextWindow 的事件");
-  ok(appended.length === 2 && !Object.prototype.hasOwnProperty.call(appended[1].data, "contextWindow"),
-    "新事件省略 contextWindow，投影会移除旧窗口");
-  ok(appendContextWindowEvent(session, 0, sessions) === false && appended.length === 2, "已经是跟随状态就不重复写");
-  ok(appendContextWindowEvent({ requestContext: () => undefined, append() {} }, 512000) === false, "还没有历史请求上下文时不硬写");
+  const ctx = fakeCtx(llm, { list() { return []; }, get() { throw new Error("不应读取会话"); } });
+  ctx.on = (name) => { if (name === "session/created") sessionCreatedHooks += 1; };
+  let window = 128000;
+  const handle = installHostContextWindow(ctx, { getWindow: () => window });
+  ok(handle.installed === true, "窗口覆盖安装成功");
+  ok(sessionCreatedHooks === 0, "不订阅 session/created 主动写事件");
+  ok(llm.normalizeModelInfo({ provider: "p" }, "m", { name: "M" }).context.contextWindow === 128000,
+    "下一个请求解析模型时拿到新窗口");
+  window = 256000;
+  ok(llm.normalizeModelInfo({ provider: "p" }, "m", { name: "M" }).context.contextWindow === 256000,
+    "再切窗口同样只在下一次模型解析生效");
+  handle.dispose();
 }
 
-console.log("3. syncSessionContextWindow 按会话刷新与跟随宿主");
+console.log("3. 宿主真实窗口只读查询");
 {
-  let current = { provider: "p", model: "m", contextWindow: 128000 };
-  const appended = [];
-  const session = {
-    append(type, data) { appended.push({ type, data }); current = { ...data }; },
-    requestContext() { return current; },
-  };
-  const sessions = { get: (sid) => (sid === "s1" ? session : undefined), flush() {} };
   const llm = { async resolveModelInfo(provider, model) { return { provider, id: model, name: "M", context: { contextWindow: 999000 } }; } };
-  const ctx = fakeCtx(llm, sessions);
-
-  ok(await syncSessionContextWindow(ctx, "s1", 512000) === true, "有窗口时直接写入");
-  ok(appended.at(-1).data.contextWindow === 512000, "写入配置窗口");
-  ok(await syncSessionContextWindow(ctx, "missing", 512000) === false, "会话不在 live store 时跳过");
-
-  const sessionB = {
-    append(type, data) { appended.push({ type, data }); current = { ...data }; },
-    requestContext() { return current; },
-  };
-  current = { provider: "p", model: "m", contextWindow: 500000 };
-  const sessionsB = { get: () => sessionB, flush() {} };
-  const ctxB = fakeCtx(llm, sessionsB);
-  const before = appended.length;
-  ok(await syncSessionContextWindow(ctxB, "s1", 0) === false, "窗口 0 且不要求解析宿主时不发事件");
-  ok(appended.length === before, "没有多余事件");
-  ok(await syncSessionContextWindow(ctxB, "s1", 0, { resolveHost: true }) === true, "跟随宿主时解析真实容量并写入");
-  ok(appended.at(-1).data.contextWindow === 999000, "写入宿主返回的窗口：" + appended.at(-1).data.contextWindow);
+  ok(await resolveHostContextWindow(llm, "p", "m") === 999000, "能查到宿主返回的窗口");
   ok(await resolveHostContextWindow(null, "p", "m") === 0, "没有 llm 时安全返回 0");
+  ok(await resolveHostContextWindow({ async resolveModelInfo() { throw new Error("no"); } }, "p", "m") === 0,
+    "解析失败时安全返回 0");
 }
 
 console.log("4. 无 llm 服务时安全降级");

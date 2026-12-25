@@ -4,6 +4,9 @@
 
 ## 最后更新
 
+- **2026-12-25（切换窗口实测 + 刀线比例修复）**：真机确认不重启切窗口时宿主请求实际使用新窗口：`brain.db` 的 `request/context` 事件 seq 10383 = 256000、seq 10394 = 1000000（对应 `POST /chat` 成功，回复「收到256新版」「收到1M新版」）。发现旧版整套保存把 1M 刀线写死在 `spine-settings.json`，切到 256K 后刀线仍显示 48k/120k/270k/650k（不缩放）；修 `src/config/settings.js::writeOverrides`：切换 `contextWindow` 时，文件里恰好等于旧窗口默认值的刀线键会被删除，交给 `readSettings` 按新窗口重新计算（偏离旧窗口默认值的显式值保留；旧窗口 0 按 1M 基线比对）。真机 256K 显示小刀 12.0k / 中刀 31.0k / 大刀 69.0k / 停切 166k，`spine-decisions.jsonl` 记录 `deepCutAbove:31000`；切回 1M 后显示 48k/120k/270k/650k。测试 2158 断言 BAD=0；已装入新 digest `941375593901ad8ab65cddae9e0497e21705ca78201feda7a2db3735378a4d8e`，测试后窗口还原为 1M。
+- **2026-12-25（修复已验证）**：下列修复已装入 SciX 并重启，真机「切窗口后发送」「重启后发送」均通过；`spine-settings.json` 已还原为 1000000。
+- **2026-12-25（修复：切换上下文窗口后会话 poison、无法发送）**：SciX brain runtime 的 `appendSessionEvent` 只允许 `request/context` 在会话有活动 run（owner）时写入；插件此前在保存窗口和 `session/created` 时主动 `session.append("request/context")` + `sessions.flush()`，空闲会话会被 runtime 标记 poison（`session event without valid ownership: request/context`，之后所有 POST /chat 返回 409 `session is poisoned`，重启才清）。且如果设置的窗口不是宿主当前值，重启重开会话时 `session/created` 回调会再次写入并再次 poison。**修法**：移除 `appendContextWindowEvent` / `syncSessionContextWindow` 与 `shell.bohrium.js` 里的即时同步、`session/created` 订阅和 `onContextWindowSaved` 回调；只保留 `llm.normalizeModelInfo` 的窗口覆盖，下一次模型请求由宿主 `buildRequest` 自己带 owner 写 `request/context`。README 的窗口配置行同步改为「下一次请求起生效」。
 - **2026-12-25（补充分发）新增 `INSTALL.md`（约 1 KB 的给 AI 安装页）**：README 顶部加「分享给别人的最短一句」；别人只需发仓库链接 + 「安装 bohr-compact-x，按 INSTALL.md 来，别读 README，别改我的设置」即可，AI 不必读整份 README。版本仍 1.7.5、代码未改、未发 npm/tag/Release。
 - **2026-12-25（本地时间）新建独立仓库 `bohr-compact-x`**：从 `E:\x work\dsh-live-compact-x` 的 1.7.5 本地适配工作树（目标 SciX 0.11.13 的 DSH 0.2.2-rc.1）整理而来；包名、插件 ID、设置桥前缀改为 `bohr-compact-x`；README 补充玻尔空间对话安装提示词与适配说明；HANDOFF/AGENTS 重写。GitHub 仓库目标：<https://github.com/Raysnows/bohr-compact-x>（状态以 GitHub main 为准）。
 
@@ -14,7 +17,7 @@
 - 配置：`package.json` 的 `dsh.bundle.patch` 指向 `./cordis.bohrium.patch.yml`，`main` / `exports['.']` 指向 `shell.bohrium.js`。
 - 测试：改名后运行 `node test/run-all.mjs`，结果见下方「验证」。
 - 安装：SciX 没有图形化插件安装页；对话 AI 通过 `plugin_manager` 的 `validate_bundle` / `install_bundle`（只接受本地目录/ZIP/TGZ/tar.gz）安装。用户提示词在 README「在玻尔空间安装」。
-- 已安装的旧适配（参考）：`~/.bohrium/plugins/manifest.json` 中仍是 name `dsh-live-compact-x`、version `1.7.5`、digest `aa7bbb9ad3d0a862f614ba9fa7e0421d3a21bf4a0b52cc398db511fc477bfe3e`、enabled true。新包名为 `bohr-compact-x`，安装新包前应先从对话让 AI 移除旧版；两者不要同时启用。
+- 当前已安装（2026-12-25）：`~/.bohrium/plugins/manifest.json` 中为 name `bohr-compact-x`、version `1.7.5`、digest `941375593901ad8ab65cddae9e0497e21705ca78201feda7a2db3735378a4d8e`、enabled true（本地提交 `9fb1488` 的包）；旧的 `dsh-live-compact-x` 条目已移除，旧包目录 `packages/aa7bbb9a...` 留在磁盘可回退。`scix-ssh` 仍启用。
 - 发布：GitHub 新仓库 <https://github.com/Raysnows/bohr-compact-x> 已创建并推送 main（除 `.github/workflows/ci.yml` 外；当前 GitHub token 只有 `repo` scope、没有 `workflow` scope，工作流文件待后续用有权限的凭证补上）。**未执行 npm publish、未打 tag、未建 Release、未更新插件市场**。
 
 ## 玻尔空间适配要点（来自本地适配工作树）
@@ -38,10 +41,14 @@
 
 - 基线（改名前的本地适配工作树）：`node test/run-all.mjs` → `TOTAL_ASSERTIONS=2160 BAD=0`（Node 24.19.0）。
 - 改名后：`node test/run-all.mjs` → `TOTAL_ASSERTIONS=2160 BAD=0`（Node 24.19.0）；`docs.test`（CHANGELOG 首条版本/要点数/字数）与 `preset-patch.test`（玻尔补丁只插行、不改预设）均通过。GitHub main 文件将与本地逐个核对 blob。
-- **未验证**：未在 SciX 对话里真实走一遍 `validate_bundle` / `install_bundle` 安装 `bohr-compact-x`；需用户或后续会话在玻尔空间按其当前版本实际安装并完整重启确认。
+- 修复后（2026-12-25）：`node test/run-all.mjs` → `TOTAL_ASSERTIONS=2152 BAD=0`；`host-context.test` 新增「不导出即时写 request/context 函数、玻尔入口不订阅 session/created / 不在保存窗口时写事件」。
+- **真机验证**（2026-12-25 12:44–12:47 本地时间，SciX 进程 11748 / brain-node 2648，会话 `2025f886-c99a-47a6-8433-fe12cc2dea43`）：打开同一会话发消息收到回复 → 面板切到 256K 并应用（`spine-settings.json` contextWindow=256000）后不重启发消息收到「收到256」→ 切回 1M 并应用（contextWindow=1000000）发消息收到「收到1M」→ 再次重启 SciX、打开同一会话发消息收到「收到重启」。`scix.log` 在 04:23:28 UTC 之后无新的 `session is poisoned`。试后 `contextWindow` 已还原为 1000000（测试前一致）；会话里留下了 4 条验证消息。
+- **刀线比例修复真机验证**（2026-12-25 13:10–13:14 本地时间，SciX 进程 4460 / brain-node 1944，新 digest `941375593901ad8ab65cddae9e0497e21705ca78201feda7a2db3735378a4d8e`）：1M 时面板显示 48k/120k/270k/650k；面板点 256K「应用」后显示 29% 与「窗口 256k · 小刀 12.0k · 中刀 31.0k · 大刀 69.0k · 停切 166k」，`spine-settings.json` 只留 `contextWindow:256000` 与非窗口键（等于旧窗口默认值的刀线键被清掉）；不重启发消息收到「收到256新版」，`brain.db` seq 10383 `request/context.contextWindow=256000`，决策日志 `deepCutAbove:31000`；再切回 1M「应用」显示 48k/120k/270k/650k，发消息收到「收到1M新版」，`brain.db` seq 10394 `contextWindow=1000000`；`scix.log` 无新 `session is poisoned`（最后仍是 04:23:28 UTC）。试后 `spine-settings.json` 为 `contextWindow:1000000`。
+- **未验证**：没有走 `validate_bundle` / `install_bundle` 的安装路径；本轮是把本地包按 SciX 的 digest 规则放进 `~/.bohrium/plugins/packages/<digest>/node_modules/` 并改 manifest 后重启。
 
 ## 下一步
 
+0. （已完成）本次修复与刀线比例修复已在 SciX 真机验证（见上「验证」），并已推送到 GitHub `Raysnows/bohr-compact-x` main（最新提交以 GitHub 为准；未改版本、未打 tag/Release、未发 npm；`.github/workflows/ci.yml` 仍因 token 无 `workflow` scope 暂未上远端）。`README` 的安装提示词与 `validate_bundle` 路径仍未真机走过。
 1. （已完成）创建 `Raysnows/bohr-compact-x`（公开）并推送 main；用有 `workflow` scope 的凭证补 `.github/workflows/ci.yml` 后核对远端。
 2. 让用户在玻尔空间对话里粘贴 README 的安装提示词，真实安装并重启，检查：插件出现在本地插件列表、`spine_search` / `spine_recall` 可用、面板统计三档一致、与旧 `dsh-live-compact-x` 不冲突。
 3. 把这个真机结果补进 HANDOFF；如果安装提示词或包结构需要调整，改 README/HANDOFF 后再推送。

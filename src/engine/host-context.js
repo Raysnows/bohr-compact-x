@@ -6,9 +6,14 @@
  * are built from `LlmService.normalizeModelInfo()`. Wrapping that one method
  * makes the next request use the configured window and also feeds the same
  * window to the host's compaction pressure calculations (they resolve model
- * info through the same service). For a window change made while a session is
- * already open, we append an equivalent `request/context` event so the native
- * ring updates immediately instead of waiting for the next model call.
+ * info through the same service). The host appends its own `request/context`
+ * event on the next request (inside the run that owns the session).
+ *
+ * Never append `request/context` from the plugin while a session is idle:
+ * SciX's brain runtime only accepts that event from the run that owns the
+ * session. An append without a run poisons the whole session
+ * (`session event without valid ownership: request/context`), after which
+ * every chat POST fails with "session is poisoned" until SciX restarts.
  *
  * Cordis exposes services through context proxies: function reads are wrapped
  * again on every access, so identity checks like `llm.normalizeModelInfo ===
@@ -138,57 +143,4 @@ export async function resolveHostContextWindow(llm, provider, model) {
   } catch {
     return 0;
   }
-}
-
-/**
- * Append a non-surface `request/context` event matching the last request so
- * `contextPressure` (and therefore the native composer ring) updates now.
- * Returns true only when an event was actually appended.
- */
-export function appendContextWindowEvent(session, window, sessions) {
-  if (!session || typeof session.append !== "function" || typeof session.requestContext !== "function") return false;
-  let current;
-  try { current = session.requestContext(); } catch { return false; }
-  if (!current || typeof current.provider !== "string" || typeof current.model !== "string") return false;
-
-  const next = positiveWindow(window);
-  const previous = positiveWindow(current.contextWindow);
-  if (next === previous) return false;
-
-  const data = { ...current };
-  delete data.contextWindow;
-  if (next > 0) data.contextWindow = next;
-  try {
-    session.append("request/context", data);
-  } catch {
-    return false;
-  }
-  try {
-    const pending = sessions?.flush?.(session);
-    if (pending && typeof pending.catch === "function") pending.catch(() => {});
-  } catch {}
-  return true;
-}
-
-/**
- * Update one live session to the configured global window. With
- * `resolveHost: true`, a zero configured window re-resolves the host's real
- * capacity and writes that value (or removes the field) before returning.
- */
-export async function syncSessionContextWindow(ctx, sid, window, options = {}) {
-  if (typeof sid !== "string" || !sid) return false;
-  const sessions = ctx?.get?.("sessions") ?? ctx?.sessions;
-  const session = sessions?.get?.(sid);
-  if (!session) return false;
-
-  let target = positiveWindow(window);
-  if (!target) {
-    if (!options.resolveHost) return false;
-    let current;
-    try { current = session.requestContext?.(); } catch { current = undefined; }
-    if (!current?.provider || !current?.model) return false;
-    const llm = ctx?.get?.("llm") ?? ctx?.llm;
-    target = await resolveHostContextWindow(llm, current.provider, current.model);
-  }
-  return appendContextWindowEvent(session, target, sessions);
 }

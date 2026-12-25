@@ -88,6 +88,44 @@ console.log("4. 保存/清除窗口设置");
   ok(old.chunkMax === 4000 && old.deepCutAbove === 120000, "显式写入的中刀线优先于窗口默认值");
 }
 
+console.log("5. 切换窗口时整套保存的刀线跟着比例走，自定义值保留");
+{
+  writeFileSync(join(dir, "spine-settings.json"), JSON.stringify({
+    contextWindow: 1000000,
+    minTokens: 48000, keepRounds: 3, keepRoundTokens: 48000,
+    chunkMin: 8000, chunkMax: 32000, deepCutAbove: 120000,
+    officialAbove: 270000, bigGate: 650000, mergeMaxSpan: 4,
+  }), "utf8");
+  await writeOverrides({ contextWindow: 256000 });
+  const after = readSettings({}, {});
+  ok(after.contextWindow === 256000 && after.minTokens === 12000 && after.keepRoundTokens === 12000 && after.chunkMin === 2000 && after.chunkMax === 8000,
+    "从 1M 切到 256K 后小刀/一刀按比例：" + [after.minTokens, after.keepRoundTokens, after.chunkMin, after.chunkMax].join("/"));
+  ok(after.deepCutAbove === 31000 && after.officialAbove === 69000 && after.bigGate === 166000 && after.pointerTokens === 8000,
+    "中刀/大刀/停切线/指针阈值按比例：" + [after.deepCutAbove, after.officialAbove, after.bigGate, after.pointerTokens].join("/"));
+  const stored = JSON.parse(readFileSync(join(dir, "spine-settings.json"), "utf8"));
+  ok(stored.contextWindow === 256000 && stored.deepCutAbove === undefined && stored.bigGate === undefined && stored.mergeMaxSpan === 4,
+    "等旧窗口默认值的整存刀线被清掉（交给新窗口默认值），非窗口项保留");
+
+  writeFileSync(join(dir, "spine-settings.json"), JSON.stringify({
+    contextWindow: 256000, minTokens: 60000, keepRoundTokens: 12000, chunkMin: 2000, chunkMax: 8000,
+    deepCutAbove: 31000, officialAbove: 69000, bigGate: 166000,
+  }), "utf8");
+  await writeOverrides({ contextWindow: 1000000 });
+  const back = readSettings({}, {});
+  ok(back.minTokens === 60000, "偏离窗口默认值的自定义 minTokens 60k 保留：" + back.minTokens);
+  ok(back.keepRoundTokens === 48000 && back.chunkMax === 32000 && back.deepCutAbove === 120000 && back.officialAbove === 270000 && back.bigGate === 650000,
+    "其余上一窗口默认值切回 1M 后回到 1M 基线：" + [back.keepRoundTokens, back.chunkMax, back.deepCutAbove, back.officialAbove, back.bigGate].join("/"));
+
+  writeFileSync(join(dir, "spine-settings.json"), JSON.stringify({
+    contextWindow: 256000, minTokens: 12000, keepRoundTokens: 12000, chunkMin: 2000, chunkMax: 8000,
+    deepCutAbove: 31000, officialAbove: 69000, bigGate: 166000, mergeMaxSpan: 4,
+  }), "utf8");
+  await writeOverrides({ contextWindow: null });
+  const followed = readSettings({}, {});
+  ok(followed.contextWindow === 0 && followed.minTokens === 48000 && followed.deepCutAbove === 120000 && followed.officialAbove === 270000 && followed.bigGate === 650000,
+    "切回跟随宿主后刀线回到 1M 基线：" + [followed.contextWindow, followed.minTokens, followed.deepCutAbove, followed.officialAbove, followed.bigGate].join("/"));
+}
+
 rmSync(dir, { recursive: true, force: true });
 console.log("\n通过 " + pass + " / 失败 " + fail);
 if (fail) process.exitCode = 1;
