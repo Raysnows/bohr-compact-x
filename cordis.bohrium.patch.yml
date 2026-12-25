@@ -1,0 +1,15 @@
+# Bohrium Science Space (SciX, DSH 0.2.2-rc.1) bundle patch.
+#
+# SciX's root cordis.yml provides compaction as a core row named `compaction`.
+# Bundle patches may only insert rows; editing core rows is rejected.  The
+# plugin therefore leaves that row alone and replaces its service at runtime
+# once ctx.compaction is available (see shell.bohrium.js).
+#
+# SciX uses its own agent presets (default / create-agent / brain-worker), not
+# the DSH 0.3.0 standard/ptc/chat/minimal/cordis preset rows, so no preset
+# override blocks are needed here.
+- insert:
+    - id: compaction-spine-x
+      name: bohr-compact-x
+      config:
+        takeoverPresets: true

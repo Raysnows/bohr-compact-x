@@ -1,0 +1,106 @@
+{
+  "name": "bohr-compact-x",
+  "version": "1.7.5",
+  "icon": "./icon.svg",
+  "description": "Bohr Science Space (SciX) context compression plugin, adapted from dsh-live-compact-x 1.7.5: cache-friendly tail compaction, brain.db timeline/readback, token savings and searchable history. 玻尔·科学空间（SciX）的上下文压缩插件。",
+  "license": "MIT",
+  "author": "Raysnows <Raysnows@users.noreply.github.com>",
+  "type": "module",
+  "main": "shell.bohrium.js",
+  "bin": {
+    "bohr-compact-x": "bin/dsh-live-compact.js"
+  },
+  "exports": {
+    ".": "./shell.bohrium.js",
+    "./client": "./client.js",
+    "./engine": "./src/engine/index.js",
+    "./gate": "./src/engine/gate.js",
+    "./shadow-search": "./src/engine/shadow-search.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "CHANGELOG.md",
+    "README.md",
+    "LICENSE",
+    "icon.svg",
+    "cordis.patch.yml",
+    "cordis.bohrium.patch.yml",
+    "shell.js",
+    "shell.bohrium.js",
+    "client.js",
+    "src",
+    "bin",
+    "docs",
+    "screenshots.json",
+    "assets"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "deepseek",
+    "cordis",
+    "plugin",
+    "compaction",
+    "context-compression",
+    "context-management",
+    "context-window",
+    "prefix-cache",
+    "token",
+    "token-saving",
+    "cost",
+    "memory",
+    "llm-memory",
+    "agent",
+    "harness",
+    "web-ui",
+    "ui"
+  ],
+  "scripts": {
+    "test": "node test/run-all.mjs",
+    "build:bohrium-vendor": "esbuild src/vendor/compaction-entry.js --bundle --format=esm --platform=node --target=node22 --external:@deepseek-ai/cordis --external:@deepseek-ai/schemastery --external:@deepseek-ai/dsh-llm --external:@deepseek-ai/dsh-session --outfile=src/vendor/compaction-bundle.js"
+  },
+  "engines": {
+    "node": "^22.19 || >=24",
+    "dsh": ">=0.2.0-rc.2 <0.5.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-compaction": ">=0.2.0-rc.2 <0.5.0",
+    "@deepseek-ai/dsh-compaction-basic": ">=0.2.0-rc.2 <0.5.0",
+    "@deepseek-ai/dsh-llm": ">=0.2.0-rc.2 <0.5.0",
+    "@deepseek-ai/schemastery": ">=3.18.0 <4",
+    "react": ">=18"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-compaction": "0.2.0-rc.2",
+    "@deepseek-ai/dsh-compaction-basic": "0.2.0-rc.2",
+    "@deepseek-ai/dsh-llm": "0.2.0-rc.2"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.bohrium.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-primitives"
+      ],
+      "platform": "web"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Raysnows/bohr-compact-x.git"
+  },
+  "homepage": "https://github.com/Raysnows/bohr-compact-x#readme",
+  "bugs": {
+    "url": "https://github.com/Raysnows/bohr-compact-x/issues"
+  },
+  "contributors": [
+    {
+      "name": "MerkyorLynn",
+      "url": "https://github.com/Tranquillitatis-Lab/dsh-live-compact",
+      "comment": "original dsh-live-compact (MIT)"
+    }
+  ],
+  "displayName": "玻尔空间上下文压缩"
+}
