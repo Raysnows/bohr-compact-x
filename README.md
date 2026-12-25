@@ -4,11 +4,15 @@
 
 > 本仓库只针对玻尔·科学空间（SciX，内置 DSH 0.2.2-rc.1）适配；DeepSeek Harness 桌面版请用 [dsh-live-compact-x](https://github.com/Raysnows/dsh-live-compact-x)。玻尔空间没有插件市场/安装页面，安装通过对话里的 AI 完成。
 
+> **分享给别人的最短一句**：把仓库链接发给对方的玻尔空间 AI，说「安装 bohr-compact-x，按 INSTALL.md 来，别读 README，别改我的设置」。对方 AI 只需读 [INSTALL.md](INSTALL.md)（约 1 KB）。
+
 ![压缩面板](assets/screenshots/panel.png)
 
 ## 在玻尔空间安装
 
-把下面这段直接发给玻尔空间的对话 AI（一条消息即可）：
+最短方式：只发仓库链接 + 一句「安装 bohr-compact-x，按 INSTALL.md 来，别读 README，别改我的设置」。AI 只读 [INSTALL.md](INSTALL.md) 即可。
+
+或者把下面这段完整提示词直接发给玻尔空间的对话 AI（一条消息即可）：
 
 ```
 安装玻尔空间压缩插件 bohr-compact-x（不用读 README，别改我的设置）：
@@ -18,7 +22,7 @@
 如果已经装了旧版 dsh-live-compact-x，先移除它。
 ```
 
-为什么需要这样装：SciX 的本地插件由 `plugin_manager` 管理，`validate_bundle` / `install_bundle` 只接受本地目录或本地压缩包，不接受 URL；也没有图形化“安装插件”按钮。AI 会下载仓库、校验并安装。
+为什么需要这样装：SciX 的本地插件由 `plugin_manager` 管理，`validate_bundle` / `install_bundle` 只接受本地目录或本地压缩包，不接受 URL；也没有图形化“安装插件”按钮。AI 会下载仓库、校验并安装。没有真正的一键链接，分享时发仓库链接并让对方 AI 按 [INSTALL.md](INSTALL.md) 做即可。
 
 装好后请完整退出并重启 SciX（不是刷新页面）。重启后在「设置 → 上下文压缩」调整参数；压缩面板在会话右侧栏的「压缩」页签（会话头部也有入口）。
 

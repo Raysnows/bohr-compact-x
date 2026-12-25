@@ -4,6 +4,7 @@
 
 ## 最后更新
 
+- **2026-12-25（补充分发）新增 `INSTALL.md`（约 1 KB 的给 AI 安装页）**：README 顶部加「分享给别人的最短一句」；别人只需发仓库链接 + 「安装 bohr-compact-x，按 INSTALL.md 来，别读 README，别改我的设置」即可，AI 不必读整份 README。版本仍 1.7.5、代码未改、未发 npm/tag/Release。
 - **2026-12-25（本地时间）新建独立仓库 `bohr-compact-x`**：从 `E:\x work\dsh-live-compact-x` 的 1.7.5 本地适配工作树（目标 SciX 0.11.13 的 DSH 0.2.2-rc.1）整理而来；包名、插件 ID、设置桥前缀改为 `bohr-compact-x`；README 补充玻尔空间对话安装提示词与适配说明；HANDOFF/AGENTS 重写。GitHub 仓库目标：<https://github.com/Raysnows/bohr-compact-x>（状态以 GitHub main 为准）。
 
 ## 一分钟状态
@@ -28,7 +29,7 @@
 
 ## 安装（玻尔空间对话）
 
-1. 用户把仓库 README 的提示词发给玻尔空间对话 AI：AI 下载 `https://codeload.github.com/Raysnows/bohr-compact-x/tar.gz/refs/heads/main`，解压，找到含 `package.json` 的根目录。
+1. 用户把仓库链接发给玻尔空间对话 AI 并说「安装 bohr-compact-x，按 INSTALL.md 来，别读 README，别改我的设置」（或粘贴 README 的完整提示词）：AI 下载 `https://codeload.github.com/Raysnows/bohr-compact-x/tar.gz/refs/heads/main`，解压，找到含 `package.json` 的根目录。
 2. AI 调 `plugin_manager` 的 `validate_bundle`（本仓库根目录是完整 bundle），通过后 `install_bundle`；启用新包，按提示完整退出并重启 SciX。
 3. 若已安装旧版 `dsh-live-compact-x`，先让 AI 卸载（`remove_bundle` 或等价操作）再安装，避免两个压缩服务争用。
 4. 重启后变量：在「设置 → 上下文压缩」调整；压缩面板在会话右侧栏「压缩」页签。
