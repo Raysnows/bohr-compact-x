@@ -20,6 +20,9 @@ import { createBrainScopeReader, createBrainTimelineReader } from "./src/engine/
 // DSH_HOME/sessions for the v2 backend to index. Let its captures store raw
 // text in the fallback zstd store instead of failing with missing-session-log.
 if (process.env.SPINE_SESSIONLESS === undefined) process.env.SPINE_SESSIONLESS = "1";
+// SciX brain runtime 只允许在活动的 turn（有 run owner）里写自动压缩事件：
+// 空闲/回合结束后的 session.append 会把整个会话 poison。引擎据此把压缩限制在有 open turn 的时机。
+if (process.env.SPINE_BOHR === undefined) process.env.SPINE_BOHR = "1";
 
 let Engine = null;
 let Stock = null;

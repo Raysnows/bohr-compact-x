@@ -1458,7 +1458,11 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
         if (maintenanceAbort.signal.aborted) return false;
         await this.flushPendingCaptures(agent.session);
         if (maintenanceAbort.signal.aborted) return false;
-        const completed = await this.finishTurn(agent, events, { maintenanceRetry: true, skipCapture: true });
+        const completed = await this.finishTurn(agent, events, {
+          maintenanceRetry: true,
+          skipCapture: true,
+          ...(process.env.SPINE_BOHR === "1" ? { activeTurn: true, signal } : {}),
+        });
         if (completed === true && (stoppingSeq !== undefined || stoppingStartSeq !== undefined)) {
           state.lastStoppingTurnEndSeq = stoppingSeq ?? -1;
           state.lastStoppingTurnStartSeq = stoppingStartSeq ?? -1;
@@ -1849,11 +1853,16 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     if (this.standDown?.() || !compactionEnabled(sessionKey(agent))) return null;
     const settings = this.settingsFor(agent);
     const state = this.stateFor(agent);
-    if (state.maintenanceAbort?.signal.aborted) return false;
+    const activeTurn = options.activeTurn === true;
+    if (!activeTurn && state.maintenanceAbort?.signal.aborted) return false;
     if (!state.maintenanceAbort) {
       state.maintenanceAbort = new AbortController();
     }
-    const signal = AbortSignal.any([AbortSignal.timeout(30000), state.maintenanceAbort.signal]);
+    // SciX 的 turn-stopping 钩子里 agent 仍是 running 状态，不能走 agent.runMaintenance
+    //（那会抛 already has active work）；此时 run 还在，压缩事件有合法 owner，直接在当前 turn 内跑。
+    const signal = activeTurn
+      ? AbortSignal.any([AbortSignal.timeout(180000), state.maintenanceAbort.signal, ...(options.signal ? [options.signal] : [])])
+      : AbortSignal.any([AbortSignal.timeout(30000), state.maintenanceAbort.signal]);
     let maintenanceCompleted = false;
     const ev = events || agent.session.snapshotEvents();
     const deferCapture = options.deferCapture === true;
@@ -1887,7 +1896,7 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     const jobs = collectJobs(ev);
     const calls = indexToolCalls(ev);
     try {
-      await agent.runMaintenance(async (agentSignal) => {
+      const runCutPass = async (agentSignal) => {
         if (this.standDown?.()) return;
         const op = maintenanceOperationSignal(agentSignal, signal);
         const markCompleted = () => {
@@ -1901,6 +1910,21 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
           state.maxTurnGrowth = 0;
         };
         const conversation = conversationOf(measurement);
+        if (process.env.SPINE_BOHR === "1" && openTurnOf(agent.session) === null) {
+          // SciX brain runtime 对会话事件做 owner 校验：空闲（上一 turn 已 end）时 append
+          // compaction/start 会被判 session event without valid ownership 并把会话 poison。
+          // 空闲维护只记一笔跳过；真正的切割交给 turn-stopping / pre-step 里 open turn 内的路径。
+          this.recordDecision(state, {
+            phase: "maintenance-skip",
+            reason: "no-open-turn",
+            totalTokens: measurement.totalTokens,
+            conversationTokens: conversation,
+            systemOverhead: overhead,
+          });
+          settleTurnBaseline();
+          markCompleted();
+          return;
+        }
         if (conversation < settings.minTokens || conversation >= settings.bigGate) {
           const gateOfficial = Number(settings.officialAbove) || 0;
           const gateCooldown = Number(settings.officialCooldownMs) || 0;
@@ -2138,7 +2162,9 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
           state.rawCutRetryAttempts = 0;
           markCompleted();
         }
-      });
+      };
+      if (activeTurn) await runCutPass(signal);
+      else await agent.runMaintenance(runCutPass);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.ctx.logger?.warn?.(`spine after-turn skipped: ${message}`);
@@ -2357,6 +2383,10 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
         return false;
       }
     }
+    if (process.env.SPINE_BOHR === "1" && openTurnOf(session) === null) {
+      // 最后一道闸：没有 open turn 时 append compaction/start/complete 会让 SciX 会话 poison。
+      throw new Error("spine: no open turn for compaction lifecycle");
+    }
     const lifecycle = { compactionId, turn: openTurnOf(session) };
     let started = false;
     let replaced = false;
@@ -2438,6 +2468,14 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     const before = Number(measurement?.totalTokens) || 0;
     const overhead = this.systemOverheadTokens(session);
     const conversation = Math.max(0, before - overhead);
+    if (process.env.SPINE_BOHR === "1" && openTurnOf(session) === null) {
+      // SciX 下不在无 open turn 时切：session.append("compaction/start") 会被 brain 判
+      // without valid ownership 并 poison 整个会话。保留 handoverPending，等下一次 pre-step。
+      state.bigSkipReason = "no-open-turn";
+      this.recordDecision(state, { phase: "big-cut", result: "skipped", via, reason: "no-open-turn",
+        totalTokens: before, conversationTokens: conversation, systemOverhead: overhead });
+      return false;
+    }
     if (!bigGrowthReady({ conversationTokens: conversation, lastBigConversationTokens: state.lastBigConversationTokens })) {
       state.bigSkipReason = "growth-gate";
       this.recordDecision(state, { phase: "big-cut", result: "skipped", via, reason: "growth-gate",
@@ -2615,6 +2653,10 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     if (!state || !state.handoverPending || state.handoverBusy) return false;
     if (state.bigRetryAfter > Date.now()) return false;
     if (this.standDown?.() || !compactionEnabled(sessionKey(agent))) return false;
+    if (process.env.SPINE_BOHR === "1" && openTurnOf(agent.session) === null) {
+      // 空闲手里没有活跃 run：不碰会话，handoverPending 留给下一次 pre-step。
+      return false;
+    }
     const why = state.handoverPending;
     state.handoverBusy = true;
     const handoverAbort = new AbortController();

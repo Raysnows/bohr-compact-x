@@ -262,5 +262,86 @@ console.log("6. 大刀对抗：过时 pending 对话已跌回线下 → 不补�
   ok(!rows.some((r) => r.phase === "cut" && r.result === "committed" && r.big === true), "没有大刀 committed");
 }
 
+console.log("7. SciX 模式：无 open turn 时不写压缩事件；turn-stopping（turn 未 end）里能安全切");
+{
+  const prevBohr = process.env.SPINE_BOHR;
+  process.env.SPINE_BOHR = "1";
+  try {
+    // 7a. 空闲（没有 turn/start）调用 finishTurn：不得 append compaction/start/checkpoint，只记跳过。
+    {
+      const sid = "scix-idle";
+      const syn = makeSyntheticSession({ turns: 16, sessionId: sid });
+      const engine = makeEngine(syn);
+      const agent = agentOf(syn);
+      const beforeNodes = JSON.stringify(syn.session.surface.nodes);
+      const beforeOps = syn.session.ops.length;
+      await engine.finishTurn(agent, syn.session.snapshotEvents(), { skipCapture: true });
+      const newOps = syn.session.ops.slice(beforeOps);
+      const compEvents = syn.events.filter((e) => e.type === "compaction/start" || e.type === "compaction/end");
+      const rows = decisions(sid);
+      const skip = rows.find((r) => r.phase === "maintenance-skip" && r.reason === "no-open-turn");
+      ok(compEvents.length === 0, "无 open turn：不写任何 compaction/start 或 end");
+      ok(!newOps.some((o) => o.meta?.surfaceOp?.op === "replace"), "无 open turn：表面没有被替换");
+      ok(JSON.stringify(syn.session.surface.nodes) === beforeNodes, "无 open turn：表面节点不变");
+      ok(Boolean(skip) && skip.totalTokens > 0, "无 open turn：决策记 maintenance-skip / no-open-turn");
+      ok(!rows.some((r) => r.phase === "cut" && r.result === "committed"), "无 open turn：没有 cut committed");
+    }
+    // 7b. turn-stopping：turn/start 已写、turn 尚未 end，走 activeTurn 直接切，事件 turn 归属正确。
+    {
+      const sid = "scix-stopping";
+      const syn = makeSyntheticSession({ turns: 16, sessionId: sid });
+      syn.session.append("turn/start", { turn: 5 });
+      const engine = makeEngine(syn);
+      let maintenanceCalls = 0;
+      const agent = { session: syn.session, runMaintenance: async (job) => { maintenanceCalls += 1; return job(undefined); } };
+      const beforeNodes = [...syn.session.surface.nodes];
+      const ac = new AbortController();
+      await engine.runTurnStoppingMaintenance(agent, ac.signal);
+      const compStart = syn.events.find((e) => e.type === "compaction/start");
+      const compEnd = syn.events.find((e) => e.type === "compaction/end");
+      const replace = syn.session.ops.find((op) => op.meta?.surfaceOp?.op === "replace");
+      const rows = decisions(sid);
+      ok(Boolean(replace) && JSON.stringify(syn.session.surface.nodes) !== JSON.stringify(beforeNodes), "turn-stopping 切成：表面被替换");
+      ok(compStart?.data?.turn === 5 && compEnd?.data?.turn === 5, "compaction/start 与 end 的 turn 都是打开的 5：" + compStart?.data?.turn + " / " + compEnd?.data?.turn);
+      ok(rows.some((r) => r.phase === "cut" && r.result === "committed"), "turn-stopping 有 cut committed");
+      ok(maintenanceCalls === 0, "SciX activeTurn 直接跑，不调会因 running 抛错的 runMaintenance");
+    }
+    // 7c. 空闲大头提交入口：tryRunHandover 无 open turn 直接不跑，pending 保留。
+    {
+      const sid = "scix-handover-idle";
+      const syn = makeSyntheticSession({ turns: 50, sessionId: sid });
+      const engine = makeEngine(syn);
+      const agent = agentOf(syn);
+      const state = engine.stateFor(agent);
+      state.handoverPending = "above-official-line";
+      const beforeOps = syn.session.ops.length;
+      const ran = await engine.tryRunHandover(agent);
+      ok(ran === false, "无 open turn：tryRunHandover 不执行");
+      ok(state.handoverPending === "above-official-line", "无 open turn：handoverPending 保留给下一次 pre-step");
+      ok(syn.session.ops.length === beforeOps, "无 open turn：没有写入任何会话事件");
+      ok(!syn.events.some((e) => e.type === "compaction/start"), "无 open turn：没有 compaction/start");
+    }
+    // 7d. 有 open turn 时 tryRunHandover 仍能切（保留原行为）。
+    {
+      const sid = "scix-handover-open";
+      const syn = makeSyntheticSession({ turns: 50, sessionId: sid });
+      syn.session.append("turn/start", { turn: 9 });
+      const engine = makeEngine(syn);
+      const agent = agentOf(syn);
+      const state = engine.stateFor(agent);
+      state.handoverPending = "above-official-line";
+      hostCalls.length = 0;
+      const ran = await engine.tryRunHandover(agent);
+      const rec = decisions(sid).filter((r) => r.phase === "cut" && r.result === "committed" && r.big === true).pop();
+      ok(ran === true && !state.handoverPending && Boolean(rec), "有 open turn：空闲入口仍能大刀提交");
+      ok(syn.events.find((e) => e.type === "compaction/start")?.data?.turn === 9, "有 open turn：compaction/start turn=9");
+    }
+  } finally {
+    if (prevBohr === undefined) delete process.env.SPINE_BOHR;
+    else process.env.SPINE_BOHR = prevBohr;
+  }
+  ok(prevBohr === undefined ? process.env.SPINE_BOHR === undefined : process.env.SPINE_BOHR === prevBohr, "测试结束还原 SPINE_BOHR");
+}
+
 console.log("\n通过 " + pass + " / 失败 " + fail);
 if (fail) process.exitCode = 1;
